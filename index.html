@@ -308,7 +308,7 @@
                 </div>
             </div>
 
-            <!-- Q2: Updated Date and Time Options font size -->
+            <!-- Q2 -->
             <div class="bg-zinc-900 p-8 rounded-3xl border border-zinc-800">
                 <h4 class="text-xl font-bold mb-6 flex items-center gap-3 uppercase">
                     <span class="bg-yg-red text-white text-xs px-2 py-1 rounded">Q2</span>
@@ -442,49 +442,74 @@
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, onSnapshot, serverTimestamp, getDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        const firebaseConfig = JSON.parse(__firebase_config);
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'yg-30th-vfinal-revision';
+        // 1. UI 전용 데이터 및 4번 설문 선택지 생성 (Firebase 연결 전 실행)
+        const dnaKeywords = ["독보적", "세련미", "혁신", "트렌드세터", "힙합", "감각적", "크리에이티브", "실력파", "열정", "자유", "완벽주의", "도전", "파격적", "개성", "진정성", "퀄리티", "성장", "아우라", "무대장인", "소통", "전문성", "차별화", "협업", "프리미엄", "임팩트", "럭셔리", "자신감", "유연성", "바이브", "다양성"];
+        
+        const dnaContainer = document.getElementById('dnaContainer');
+        if (dnaContainer) {
+            dnaKeywords.forEach((kwd, i) => {
+                const div = document.createElement('div');
+                div.className = "relative";
+                div.innerHTML = `<input type="checkbox" name="dna" id="dnaTag${i}" value="${kwd}" class="hidden peer tag-checkbox"><label for="dnaTag${i}" class="block p-3 border-2 border-zinc-800 rounded-xl text-center text-[10px] font-bold cursor-pointer transition hover:bg-zinc-800 peer-checked:border-yg-red peer-checked:text-yg-red">${kwd}</label>`;
+                dnaContainer.appendChild(div);
+            });
+
+            dnaContainer.addEventListener('change', () => {
+                const checked = dnaContainer.querySelectorAll('input:checked');
+                const allCheckboxes = dnaContainer.querySelectorAll('input[type="checkbox"]');
+                document.getElementById('dnaCount').innerText = checked.length;
+                allCheckboxes.forEach(cb => { if (!cb.checked) cb.disabled = checked.length >= 5; });
+            });
+        }
+
+        // 초기 대시보드 UI (0%) 렌더링
+        updateDashboard([]);
+
+        // 2. Firebase 설정 변수 안전 처리
+        let firebaseApp, auth, db, appId;
+        try {
+            appId = typeof __app_id !== 'undefined' ? __app_id : 'yg-30th-public-deploy';
+            const config = typeof __firebase_config !== 'undefined' 
+                ? JSON.parse(__firebase_config) 
+                : { apiKey: "not-set", authDomain: "", projectId: "", storageBucket: "", messagingSenderId: "", appId: "" };
+            
+            if (config.apiKey !== "not-set") {
+                firebaseApp = initializeApp(config);
+                auth = getAuth(firebaseApp);
+                db = getFirestore(firebaseApp);
+                initAuth();
+            }
+        } catch (e) {
+            console.warn("Firebase config is missing or invalid. Application is running in UI-only mode.");
+        }
 
         let user = null;
         let alreadyVoted = false;
         let allVotes = [];
         let titleClickCount = 0;
 
-        const dnaKeywords = ["독보적", "세련미", "혁신", "트렌드세터", "힙합", "감각적", "크리에이티브", "실력파", "열정", "자유", "완벽주의", "도전", "파격적", "개성", "진정성", "퀄리티", "성장", "아우라", "무대장인", "소통", "전문성", "차별화", "협업", "프리미엄", "임팩트", "럭셔리", "자신감", "유연성", "바이브", "다양성"];
-
-        const dnaContainer = document.getElementById('dnaContainer');
-        dnaKeywords.forEach((kwd, i) => {
-            const div = document.createElement('div');
-            div.className = "relative";
-            div.innerHTML = `<input type="checkbox" name="dna" id="dnaTag${i}" value="${kwd}" class="hidden peer tag-checkbox"><label for="dnaTag${i}" class="block p-3 border-2 border-zinc-800 rounded-xl text-center text-[10px] font-bold cursor-pointer transition hover:bg-zinc-800 peer-checked:border-yg-red peer-checked:text-yg-red">${kwd}</label>`;
-            dnaContainer.appendChild(div);
-        });
-
-        dnaContainer.addEventListener('change', () => {
-            const checked = dnaContainer.querySelectorAll('input:checked');
-            const allCheckboxes = dnaContainer.querySelectorAll('input[type="checkbox"]');
-            document.getElementById('dnaCount').innerText = checked.length;
-            allCheckboxes.forEach(cb => { if (!cb.checked) cb.disabled = checked.length >= 5; });
-        });
-
-        const initAuth = async () => {
+        async function initAuth() {
             try {
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) { await signInWithCustomToken(auth, __initial_auth_token); } 
-                else { await signInAnonymously(auth); }
-            } catch (err) { console.error(err); }
-        };
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) { 
+                    await signInWithCustomToken(auth, __initial_auth_token); 
+                } else { 
+                    await signInAnonymously(auth); 
+                }
+            } catch (err) { console.error("Auth error:", err); }
+        }
 
-        onAuthStateChanged(auth, async (u) => {
-            user = u;
-            if (user) { checkPreviousVote(); loadResults(); }
-        });
-        initAuth();
+        if (auth) {
+            onAuthStateChanged(auth, async (u) => {
+                user = u;
+                if (user) { 
+                    checkPreviousVote(); 
+                    loadResults(); 
+                }
+            });
+        }
 
         async function checkPreviousVote() {
-            if (!user) return;
+            if (!user || !db) return;
             const voteDoc = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', user.uid));
             if (voteDoc.exists()) setAlreadyVotedUI();
         }
@@ -492,48 +517,54 @@
         function setAlreadyVotedUI() {
             alreadyVoted = true;
             const btn = document.getElementById('submitBtn');
-            btn.disabled = true;
-            btn.innerText = "이미 참여가 완료되었습니다";
-            document.getElementById('alreadyVotedMsg').classList.remove('hidden');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerText = "이미 참여가 완료되었습니다";
+            }
+            const msg = document.getElementById('alreadyVotedMsg');
+            if (msg) msg.classList.remove('hidden');
             document.querySelectorAll('#voteForm input').forEach(input => input.disabled = true);
         }
 
         const voteForm = document.getElementById('voteForm');
-        voteForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            if (!user || alreadyVoted) return;
+        if (voteForm) {
+            voteForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!user || alreadyVoted || !db) return;
 
-            const formData = new FormData(voteForm);
-            const userName = formData.get('userName').trim();
-            const keyword = formData.get('keyword');
-            const voteDate = formData.get('voteDate');
-            const voteTime = formData.get('voteTime');
-            const goods = formData.get('goods');
-            const dna = formData.getAll('dna');
+                const formData = new FormData(voteForm);
+                const userName = formData.get('userName').trim();
+                const keyword = formData.get('keyword');
+                const voteDate = formData.get('voteDate');
+                const voteTime = formData.get('voteTime');
+                const goods = formData.get('goods');
+                const dna = formData.getAll('dna');
 
-            if (allVotes.find(v => v.userName === userName)) {
-                alert(`'${userName}'님은 이미 참여하셨습니다.`);
-                return;
-            }
-            if (dna.length === 0) { alert("YG스러움 키워드를 최소 1개 이상 선택해주세요."); return; }
+                if (allVotes.find(v => v.userName === userName)) {
+                    alert(`'${userName}'님은 이미 참여하셨습니다.`);
+                    return;
+                }
+                if (dna.length === 0) { alert("YG스러움 키워드를 최소 1개 이상 선택해주세요."); return; }
 
-            const btn = document.getElementById('submitBtn');
-            btn.disabled = true; btn.innerText = "제출 중...";
+                const btn = document.getElementById('submitBtn');
+                btn.disabled = true; btn.innerText = "제출 중...";
 
-            try {
-                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', user.uid), {
-                    userId: user.uid, userName, keyword, voteDate, voteTime, goods, dna, timestamp: serverTimestamp()
-                });
-                document.getElementById('overlay').style.display = 'block';
-                document.getElementById('message-box').style.display = 'block';
-                setAlreadyVotedUI();
-            } catch (error) {
-                console.error(error); alert("저장 실패. 다시 시도해 주세요.");
-                btn.disabled = false; btn.innerText = "투표 제출하기";
-            }
-        });
+                try {
+                    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', user.uid), {
+                        userId: user.uid, userName, keyword, voteDate, voteTime, goods, dna, timestamp: serverTimestamp()
+                    });
+                    document.getElementById('overlay').style.display = 'block';
+                    document.getElementById('message-box').style.display = 'block';
+                    setAlreadyVotedUI();
+                } catch (error) {
+                    console.error(error); alert("저장 실패. Firebase 설정을 확인해주세요.");
+                    btn.disabled = false; btn.innerText = "투표 제출하기";
+                }
+            });
+        }
 
         function loadResults() {
+            if (!db) return;
             const votesRef = collection(db, 'artifacts', appId, 'public', 'data', 'votes');
             onSnapshot(votesRef, (snapshot) => {
                 allVotes = [];
@@ -548,7 +579,8 @@
 
         function updateDashboard(votes) {
             const total = votes.length;
-            document.getElementById('totalVotes').innerText = total;
+            const totalVotesSpan = document.getElementById('totalVotes');
+            if (totalVotesSpan) totalVotesSpan.innerText = total;
 
             const kwdCount = { "The Original Spark (초심)": 0, "Timeless Legacy (세대와 시간을 초월하는)": 0, "The New Vibe (제 2막의 시작)": 0, "Beyond Thirty (30주년에 안주하지 않고 열심히 일하겠다)": 0, "Unbound Reach (세계로 확장되는 글로벌 영향력)": 0 };
             const dateCount = { "18일": 0, "19일": 0, "18-19일(2일간)": 0 };
@@ -557,7 +589,7 @@
             const dnaAgg = {};
             
             const listContainer = document.getElementById('participantList');
-            listContainer.innerHTML = '';
+            if (listContainer) listContainer.innerHTML = '';
 
             votes.forEach(v => {
                 if (kwdCount[v.keyword] !== undefined) kwdCount[v.keyword]++;
@@ -566,13 +598,15 @@
                 if (giftCount[v.goods] !== undefined) giftCount[v.goods]++;
                 if (v.dna) v.dna.forEach(d => { dnaAgg[d] = (dnaAgg[d] || 0) + 1; });
                 
-                const chip = document.createElement('div');
-                chip.className = "flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-full hover:border-yg-red transition group";
-                chip.innerHTML = `<span>${v.userName}</span><button onclick="confirmDelete('${v.id}', '${v.userName}')" class="admin-only text-yg-red opacity-50 hover:opacity-100 font-black ml-1">×</button>`;
-                listContainer.appendChild(chip);
+                if (listContainer) {
+                    const chip = document.createElement('div');
+                    chip.className = "flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-full hover:border-yg-red transition group";
+                    chip.innerHTML = `<span>${v.userName}</span><button onclick="confirmDelete('${v.id}', '${v.userName}')" class="admin-only text-yg-red opacity-50 hover:opacity-100 font-black ml-1">×</button>`;
+                    listContainer.appendChild(chip);
+                }
             });
             
-            if (votes.length === 0) listContainer.innerText = '참여자가 아직 없습니다.';
+            if (listContainer && votes.length === 0) listContainer.innerText = '참여자가 아직 없습니다.';
 
             renderKwdStats(kwdCount, total);
             renderStats('dateStats', dateCount, total);
@@ -580,43 +614,53 @@
             renderStats('giftStats', giftCount, total);
             
             const topDna = Object.entries(dnaAgg).sort((a,b) => b[1]-a[1]).slice(0, 5);
-            document.getElementById('dnaStats').innerHTML = topDna.map(([name, count]) => {
-                const p = total > 0 ? Math.round((count / total) * 100) : 0;
-                return `<div><div class="flex justify-between mb-1"><span>${name}</span><span class="text-yg-red font-bold">${count}표</span></div><div class="bar-chart-bg"><div class="bar-chart-fill" style="width: ${p}%"></div></div></div>`;
-            }).join('') || '<div class="text-gray-600">데이터 없음</div>';
+            const dnaStatsContainer = document.getElementById('dnaStats');
+            if (dnaStatsContainer) {
+                dnaStatsContainer.innerHTML = topDna.map(([name, count]) => {
+                    const p = total > 0 ? Math.round((count / total) * 100) : 0;
+                    return `<div><div class="flex justify-between mb-1"><span>${name}</span><span class="text-yg-red font-bold">${count}표</span></div><div class="bar-chart-bg"><div class="bar-chart-fill" style="width: ${p}%"></div></div></div>`;
+                }).join('') || '<div class="text-gray-600">데이터 없음</div>';
+            }
         }
 
         function renderKwdStats(countObj, total) {
-            document.getElementById('kwdStats').innerHTML = Object.entries(countObj).map(([name, count]) => {
+            const container = document.getElementById('kwdStats');
+            if (!container) return;
+            container.innerHTML = Object.entries(countObj).map(([name, count]) => {
                 const p = total > 0 ? Math.round((count / total) * 100) : 0;
                 return `<div><div class="flex justify-between mb-1"><span class="truncate pr-2">${name.split(' (')[0]}</span><span class="text-yg-red font-bold">${p}%</span></div><div class="bar-chart-bg"><div class="bar-chart-fill" style="width: ${p}%"></div></div></div>`;
             }).join('');
         }
 
         function renderStats(targetId, countObj, total) {
-            document.getElementById(targetId).innerHTML = Object.entries(countObj).map(([name, count]) => {
+            const container = document.getElementById(targetId);
+            if (!container) return;
+            container.innerHTML = Object.entries(countObj).map(([name, count]) => {
                 const p = total > 0 ? Math.round((count / total) * 100) : 0;
                 return `<div><div class="flex justify-between mb-1"><span>${name}</span><span class="text-yg-red font-bold">${p}%</span></div><div class="bar-chart-bg"><div class="bar-chart-fill" style="width: ${p}%"></div></div></div>`;
             }).join('');
         }
 
-        // ADMIN
+        // ADMIN LOGIC
         window.promptAdmin = () => {
             const pw = prompt("관리자 비밀번호를 입력하세요.");
             if (pw === 'yg30th') { document.body.classList.add('is-admin'); alert("관리자 모드가 활성화되었습니다."); } 
             else if (pw !== null) { alert("비밀번호가 올바르지 않습니다."); }
         };
 
-        document.getElementById('resultsTitle').onclick = () => {
-            titleClickCount++;
-            if (titleClickCount >= 5) { promptAdmin(); titleClickCount = 0; }
-        };
+        const resultsTitle = document.getElementById('resultsTitle');
+        if (resultsTitle) {
+            resultsTitle.onclick = () => {
+                titleClickCount++;
+                if (titleClickCount >= 5) { promptAdmin(); titleClickCount = 0; }
+            };
+        }
 
         window.confirmDelete = (docId, name) => {
             document.getElementById('confirm-title').innerText = `'${name}' 응답 삭제`;
             document.getElementById('confirm-desc').innerText = "이 사용자의 투표를 명단에서 영구히 삭제하시겠습니까?";
             document.getElementById('confirm-btn').onclick = async () => {
-                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', docId));
+                if (db) await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', docId));
                 closeAllModals();
             };
             document.getElementById('overlay').style.display = 'block';
@@ -627,8 +671,10 @@
             document.getElementById('confirm-title').innerText = `전체 데이터 초기화`;
             document.getElementById('confirm-desc').innerText = "모든 투표 결과가 삭제됩니다. 초기화 후에는 복구할 수 없습니다.";
             document.getElementById('confirm-btn').onclick = async () => {
-                const promises = allVotes.map(v => deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', v.id)));
-                await Promise.all(promises);
+                if (db) {
+                    const promises = allVotes.map(v => deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'votes', v.id)));
+                    await Promise.all(promises);
+                }
                 closeAllModals();
             };
             document.getElementById('overlay').style.display = 'block';
@@ -645,7 +691,8 @@
         document.querySelectorAll('a[href^="#"]').forEach(anchor => {
             anchor.addEventListener('click', function (e) {
                 e.preventDefault();
-                document.querySelector(this.getAttribute('href')).scrollIntoView({ behavior: 'smooth' });
+                const target = document.querySelector(this.getAttribute('href'));
+                if (target) target.scrollIntoView({ behavior: 'smooth' });
             });
         });
     </script>
